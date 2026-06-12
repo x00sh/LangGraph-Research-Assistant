@@ -41,12 +41,13 @@ flowchart TD
 - All unverified claims verified in a single batched LLM call per pass
 - Inline source citations in the final report
 - Deterministic routing via Pydantic structured outputs
+- Mistral Small primary with automatic Gemini fallback on transient failures
 
 ## Prerequisites
 
 - Python 3.9+
 - Jupyter (JupyterLab, classic Notebook, or VS Code notebook extension)
-- A [Google Gemini API key](https://aistudio.google.com/app/apikey) (free tier works) — or an Anthropic API key for the Claude fallback
+- A [Mistral API key](https://console.mistral.ai/) (primary provider) and a [Google Gemini API key](https://aistudio.google.com/app/apikey) (used as an automatic fallback). Both are needed so the fallback can engage.
 
 ## Setup
 
@@ -62,14 +63,16 @@ cd LangGraph
 Open the notebook and run the first `%pip install` cell:
 
 ```bash
-pip install langgraph langchain-core langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic
+pip install langgraph langchain-core langchain-mistralai langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic
 ```
 
-**3. Configure your API key**
+**3. Configure your API keys**
 
 ```bash
 cp .env.example .env
-# then edit .env and set GOOGLE_API_KEY=your-key-here
+# then edit .env and set:
+#   MISTRAL_API_KEY=your-key-here   # primary
+#   GOOGLE_API_KEY=your-key-here    # fallback
 ```
 
 **4. Run the notebook**
@@ -106,25 +109,26 @@ for step in app.stream(
 
 ## LLM Provider
 
-**Default — Google Gemini**
+The notebook uses **Mistral Small as the primary provider with an automatic fallback to Google Gemini**. A `_dual()` helper wires both together so every call first retries Mistral on transient errors, then re-runs the same call on Gemini only if Mistral keeps failing:
 
 ```python
+from langchain_mistralai import ChatMistralAI
 from langchain_google_genai import ChatGoogleGenerativeAI
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
+
+_mistral = ChatMistralAI(model="mistral-small-latest", temperature=0)   # primary
+_gemini  = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)  # fallback
+
+_RETRY = dict(stop_after_attempt=5, wait_exponential_jitter=True)
+
+def _dual(schema=None):
+    m = _mistral.with_structured_output(schema) if schema else _mistral
+    g = _gemini.with_structured_output(schema) if schema else _gemini
+    return m.with_retry(**_RETRY).with_fallbacks([g.with_retry(**_RETRY)])
+
+llm = _dual()   # plain text; pass a Pydantic schema for structured output
 ```
 
-**Fallback — Anthropic Claude**
-
-```bash
-pip install langchain-anthropic
-```
-
-```python
-from langchain_anthropic import ChatAnthropic
-llm = ChatAnthropic(model="claude-sonnet-4-6", temperature=0)
-```
-
-Keep `temperature=0` for both providers — the routing nodes depend on deterministic structured outputs.
+To swap the primary model, change `mistral-small-latest` (e.g. `ministral-8b-latest` for cheaper, `mistral-medium-latest` for stronger). Keep `temperature=0` on both providers — the routing nodes depend on deterministic structured outputs.
 
 ## Project Structure
 

@@ -8,8 +8,8 @@ A single self-contained Jupyter notebook, [langgraph-research-assistant.ipynb](l
 
 ## Running
 
-1. Run the `%pip install` cell once (installs `langgraph langchain-core langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic`).
-2. Copy `.env.example` to `.env` and set `GOOGLE_API_KEY`. `load_dotenv()` reads it from the notebook's directory. `.env` is gitignored.
+1. Run the `%pip install` cell once (installs `langgraph langchain-core langchain-mistralai langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic`).
+2. Copy `.env.example` to `.env` and set both `MISTRAL_API_KEY` (primary) and `GOOGLE_API_KEY` (fallback). `load_dotenv()` reads them from the notebook's directory. `.env` is gitignored.
 3. Run all cells top to bottom. The final cell invokes the graph on a demo `topic` and prints the report.
 
 There is no build, lint, or test command — iteration happens by re-running cells.
@@ -29,4 +29,4 @@ Key invariants to preserve when editing:
 
 ## LLM provider
 
-Default is Google Gemini (`ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)`). The notebook documents an Anthropic fallback in comments: `%pip install langchain-anthropic`, then `ChatAnthropic(model="claude-sonnet-4-6", temperature=0)`. When changing models, prefer the latest Claude models (see Anthropic model IDs) and keep `temperature=0` so the routing nodes stay deterministic.
+Primary is Mistral Small (`ChatMistralAI(model="mistral-small-latest", temperature=0)`) with **automatic runtime fallback to Google Gemini** (`ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)`). The `_dual(schema=None)` helper composes the fallback: each LLM object is `mistral.with_retry(...).with_fallbacks([gemini.with_retry(...)])`, so a call first retries Mistral on transient 429/503s and only re-runs on Gemini once those retries are exhausted. Both `MISTRAL_API_KEY` and `GOOGLE_API_KEY` must be set. All four LLM objects (`llm`, `facts_llm`, `verdicts_llm`, `grounding_llm`) are built via `_dual` so the fallback applies uniformly. When changing models keep `temperature=0` on both providers so the routing nodes stay deterministic.
