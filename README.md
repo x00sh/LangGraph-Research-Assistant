@@ -41,13 +41,12 @@ flowchart TD
 - All unverified claims verified in a single batched LLM call per pass
 - Inline source citations in the final report
 - Deterministic routing via Pydantic structured outputs
-- Mistral Small primary with automatic Gemini fallback on transient failures
+- Gemini-only: flash-lite for extraction/verification, flash for writing
 
 ## Prerequisites
 
 - Python 3.9+
-- Jupyter (JupyterLab, classic Notebook, or VS Code notebook extension)
-- A [Mistral API key](https://console.mistral.ai/) (primary provider) and a [Google Gemini API key](https://aistudio.google.com/app/apikey) (used as an automatic fallback). Both are needed so the fallback can engage.
+- A [Google Gemini API key](https://aistudio.google.com/app/apikey)
 
 ## Setup
 
@@ -60,28 +59,33 @@ cd LangGraph
 
 **2. Install dependencies**
 
-Open the notebook and run the first `%pip install` cell:
-
 ```bash
-pip install langgraph langchain-core langchain-mistralai langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic
+pip install langgraph langchain-core langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic
 ```
 
-**3. Configure your API keys**
+**3. Configure your API key**
 
 ```bash
 cp .env.example .env
 # then edit .env and set:
-#   MISTRAL_API_KEY=your-key-here   # primary
-#   GOOGLE_API_KEY=your-key-here    # fallback
+#   GOOGLE_API_KEY=your-key-here
 ```
 
-**4. Run the notebook**
+**4. Run the script**
 
-Open `langgraph-research-assistant.ipynb` and run all cells top to bottom. The final cell invokes the graph on a demo topic and prints the report.
+```bash
+python research-workflow.py
+```
+
+The `if __name__ == "__main__":` block invokes the graph on a demo topic and prints the report.
 
 ## Usage
 
+`research-workflow.py` already wires this up in its `if __name__ == "__main__":` block, so `python research-workflow.py` is enough to run the demo. To invoke it yourself (e.g. from another script, or with a different topic):
+
 ```python
+from research_workflow import app
+
 result = app.invoke(
     {
         "topic": "What is LangGraph and what is it used for?",
@@ -109,32 +113,30 @@ for step in app.stream(
 
 ## LLM Provider
 
-The notebook uses **Mistral Small as the primary provider with an automatic fallback to Google Gemini**. A `_dual()` helper wires both together so every call first retries Mistral on transient errors, then re-runs the same call on Gemini only if Mistral keeps failing:
+`research-workflow.py` is **Gemini-only** — no fallback provider, so only `GOOGLE_API_KEY` is required. A cheaper model handles extraction/verification, a stronger one handles writing:
 
 ```python
-from langchain_mistralai import ChatMistralAI
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-_mistral = ChatMistralAI(model="mistral-small-latest", temperature=0)   # primary
-_gemini  = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)  # fallback
+_flash_lite = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)  # extract_facts, fact_check, hallucination_check
+_flash      = ChatGoogleGenerativeAI(model="gemini-3.6-flash", temperature=0)       # write_report
 
 _RETRY = dict(stop_after_attempt=5, wait_exponential_jitter=True)
 
-def _dual(schema=None):
-    m = _mistral.with_structured_output(schema) if schema else _mistral
-    g = _gemini.with_structured_output(schema) if schema else _gemini
-    return m.with_retry(**_RETRY).with_fallbacks([g.with_retry(**_RETRY)])
+def _with_retry(model, schema=None):
+    bound = model.with_structured_output(schema) if schema else model
+    return bound.with_retry(**_RETRY)
 
-llm = _dual()   # plain text; pass a Pydantic schema for structured output
+llm = _with_retry(_flash)   # plain text; pass a Pydantic schema for structured output
 ```
 
-To swap the primary model, change `mistral-small-latest` (e.g. `ministral-8b-latest` for cheaper, `mistral-medium-latest` for stronger). Keep `temperature=0` on both providers — the routing nodes depend on deterministic structured outputs.
+To swap models, change `gemini-3.5-flash-lite` / `gemini-3.6-flash`. Keep `temperature=0` on both — the routing nodes depend on deterministic structured outputs.
 
 ## Project Structure
 
 ```
-langgraph-research-assistant.ipynb   # complete implementation, architecture diagram, and demo
-.env.example                         # API key template
+research-workflow.py   # complete implementation and demo
+.env.example            # API key template
 ```
 
-There is no package, module layout, build system, or test suite. Iteration happens by re-running notebook cells.
+There is no package, module layout, build system, or test suite. Iteration happens by re-running the script.
