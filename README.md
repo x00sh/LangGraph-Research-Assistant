@@ -41,12 +41,12 @@ flowchart TD
 - All unverified claims verified in a single batched LLM call per pass
 - Inline source citations in the final report
 - Deterministic routing via Pydantic structured outputs
+- Gemini-only: flash-lite for extraction/verification, flash for writing
 
 ## Prerequisites
 
 - Python 3.9+
-- Jupyter (JupyterLab, classic Notebook, or VS Code notebook extension)
-- A [Google Gemini API key](https://aistudio.google.com/app/apikey) (free tier works) — or an Anthropic API key for the Claude fallback
+- A [Google Gemini API key](https://aistudio.google.com/app/apikey)
 
 ## Setup
 
@@ -59,8 +59,6 @@ cd LangGraph
 
 **2. Install dependencies**
 
-Open the notebook and run the first `%pip install` cell:
-
 ```bash
 pip install langgraph langchain-core langchain-google-genai ddgs beautifulsoup4 requests python-dotenv pydantic
 ```
@@ -69,16 +67,25 @@ pip install langgraph langchain-core langchain-google-genai ddgs beautifulsoup4 
 
 ```bash
 cp .env.example .env
-# then edit .env and set GOOGLE_API_KEY=your-key-here
+# then edit .env and set:
+#   GOOGLE_API_KEY=your-key-here
 ```
 
-**4. Run the notebook**
+**4. Run the script**
 
-Open `langgraph-research-assistant.ipynb` and run all cells top to bottom. The final cell invokes the graph on a demo topic and prints the report.
+```bash
+python research-workflow.py
+```
+
+The `if __name__ == "__main__":` block invokes the graph on a demo topic and prints the report.
 
 ## Usage
 
+`research-workflow.py` already wires this up in its `if __name__ == "__main__":` block, so `python research-workflow.py` is enough to run the demo. To invoke it yourself (e.g. from another script, or with a different topic):
+
 ```python
+from research_workflow import app
+
 result = app.invoke(
     {
         "topic": "What is LangGraph and what is it used for?",
@@ -106,31 +113,30 @@ for step in app.stream(
 
 ## LLM Provider
 
-**Default — Google Gemini**
+`research-workflow.py` is **Gemini-only** — no fallback provider, so only `GOOGLE_API_KEY` is required. A cheaper model handles extraction/verification, a stronger one handles writing:
 
 ```python
 from langchain_google_genai import ChatGoogleGenerativeAI
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
+
+_flash_lite = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)  # extract_facts, fact_check, hallucination_check
+_flash      = ChatGoogleGenerativeAI(model="gemini-3.6-flash", temperature=0)       # write_report
+
+_RETRY = dict(stop_after_attempt=5, wait_exponential_jitter=True)
+
+def _with_retry(model, schema=None):
+    bound = model.with_structured_output(schema) if schema else model
+    return bound.with_retry(**_RETRY)
+
+llm = _with_retry(_flash)   # plain text; pass a Pydantic schema for structured output
 ```
 
-**Fallback — Anthropic Claude**
-
-```bash
-pip install langchain-anthropic
-```
-
-```python
-from langchain_anthropic import ChatAnthropic
-llm = ChatAnthropic(model="claude-sonnet-4-6", temperature=0)
-```
-
-Keep `temperature=0` for both providers — the routing nodes depend on deterministic structured outputs.
+To swap models, change `gemini-3.5-flash-lite` / `gemini-3.6-flash`. Keep `temperature=0` on both — the routing nodes depend on deterministic structured outputs.
 
 ## Project Structure
 
 ```
-langgraph-research-assistant.ipynb   # complete implementation, architecture diagram, and demo
-.env.example                         # API key template
+research-workflow.py   # complete implementation and demo
+.env.example            # API key template
 ```
 
-There is no package, module layout, build system, or test suite. Iteration happens by re-running notebook cells.
+There is no package, module layout, build system, or test suite. Iteration happens by re-running the script.
